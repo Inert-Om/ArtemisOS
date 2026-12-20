@@ -38,8 +38,8 @@ def data():
     if datajson:
         starttime = datajson.get('starttime')
         endtime = datajson.get('endtime')
-        lat = datajson.get('lat')
-        long = datajson.get('long')
+        lat = float(datajson.get('lat'))
+        long = float(datajson.get('long'))
         pointdata = getdata(starttime, endtime, lat, long)
 
     return pointdata

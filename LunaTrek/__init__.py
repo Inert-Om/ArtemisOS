@@ -9,38 +9,14 @@ from pyproj import Transformer
 import os
 from backend import resource_path
 
-import threading
-spice_lock = threading.Lock()
 
-# def get_resource_path(relative_path):
-#     """
-#     Get absolute path to resource. 
-#     Prioritizes looking in the folder right next to the .exe (for heavy external assets),
-#     then falls back to PyInstaller's internal bundle, then local dev directory.
-#     """
-#     if getattr(sys, 'frozen', False):
-#         # 1. Look right next to the compiled ArtemisOS.exe
-#         base_path = os.path.dirname(sys.executable)
-#         target_path = os.path.join(base_path, relative_path)
-#         if os.path.exists(target_path):
-#             return target_path
-            
-#         # 2. Fallback to PyInstaller internal temp folder (_MEIPASS)
-#         if hasattr(sys, '_MEIPASS'):
-#             return os.path.join(sys._MEIPASS, relative_path)
-            
-#     # Development mode fallback
-#     return os.path.join(os.path.abspath("."), relative_path)
-
-
-# Define path using the helper so the .tif and all SPICE kernels resolve correctly
 path = resource_path("LunaTrek") + os.sep
 dem_path = path + "ldem_87s_5mpp.tif"
 
 # SPICE Kernels
 spice.furnsh(path + "naif0012.tls") # leapseconds kernel: converts utc to et
 spice.furnsh(path + "pck00010.tpc") # planetary constants kernel: stores radii, flattening coeff and gravity parameters of celestial bodies
-spice.furnsh(path + "moon_de440_200625.tf") # text frame kernel: defined frame names and relationships for moon
+spice.furnsh(path + "moon_de440_250416.tf") # text frame kernel: defined frame names and relationships for moon
 spice.furnsh(path + "moon_pa_de440_200625.bpc") # Binary pointing/Constants kernel: contains time orientation of moon
 spice.furnsh(path + "de440.bsp") # Ephemeris kernel: contains trajectories of celestial objects
 
@@ -65,12 +41,12 @@ def getMoonState(lat, long):
     elev_m = float(elevation_grid[row, col])
     r_km = 1737.4 + (elev_m / 1000.0)
     
-    phi_rad = np.radians(lat)
-    lamb_rad = np.radians(long)
+    lat_rad = np.radians(lat)
+    long_rad = np.radians(long)
     
-    x = r_km * np.cos(phi_rad) * np.cos(lamb_rad)
-    y = r_km * np.cos(phi_rad) * np.sin(lamb_rad)
-    z = r_km * np.sin(phi_rad)
+    x = r_km * np.cos(lat_rad) * np.cos(long_rad)
+    y = r_km * np.cos(lat_rad) * np.sin(long_rad)
+    z = r_km * np.sin(lat_rad)
     
     return np.array([x, y, z]), np.array([row, col]), elev_m, slope_deg
 
@@ -91,14 +67,14 @@ def makeDF(starttime, endtime, freq="2h"):
     Sstate, _ = spice.spkpos(
         targ="10",            # Target: Sun
         et=df['et'], 
-        ref="MOON_ME_DE440_ME421",        # Frame: Moon Mean Earth
+        ref="MOON_ME",        # Frame: Moon Mean Earth
         abcorr="LT+S",        # Aberration correction
         obs="301"             # Observer: Moon
     )
     Estate, _ = spice.spkpos(
         targ="399",            # Target: Earth
         et=df['et'], 
-        ref="MOON_ME_DE440_ME421",        # Frame: Moon Mean Earth
+        ref="MOON_ME",        # Frame: Moon Mean Earth
         abcorr="LT+S",        # Aberration correction
         obs="301"             # Observer: Moon
     )
