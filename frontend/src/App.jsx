@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import heroImg from './assets/hero.png'
 import reactLogo from './assets/react.svg'
 import viteLogo from './assets/vite.svg'
@@ -14,9 +14,25 @@ const postJSON = (url, payload) => fetch(
 
 const getJSON = url => fetch(url).then(res => res.json())
 
+
 function App() {
   const [count, setCount] = useState(0)
-  const [uname, setuname] = useState('')
+  const [status, setstatus] = useState('Not Calculated')
+  const [formData, setformData] = useState({
+    starttime: '',
+    endtime: '',
+    lat: -89.9,
+    long: 0.0
+  })
+  const handleChange = (e) => {
+    const {name, value} = e.target;
+    setformData((prev) => ({...prev, [name]:value}))
+  }
+  const handleSubmit = (e) => {
+    e.preventDefault()
+    postJSON('/api/data', formData).then(() => setstatus("Calculated"))
+  }
+
   return (
     <>
       <section id="center">
@@ -26,13 +42,31 @@ function App() {
           <img src={viteLogo} className="vite" alt="Vite logo" />
         </div>
         <div>
-          <h1>Get started, {uname}</h1>
+          <h1>Get started, {status}</h1>
           <p>
             Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
           </p>
         </div>
         <div>
-          <button className='counter' onClick={() => {postJSON('/api/data', {'starttime': '2026-11-11T12:00:00Z', 'endtime': "2027-11-11T12:00:00Z", 'lat': -89.9, 'long':0.0}).then(() => {setuname('Hello World!')})}}>Update API</button>
+          <form onSubmit={handleSubmit}>
+            <label>
+              Start Date:
+              <input type="date" name='starttime' value={formData.starttime} onChange={handleChange} required/>
+            </label>
+            <label>
+              End Date:
+              <input type="date" name='endtime' value={formData.endtime} onChange={handleChange} required/>
+            </label>
+            <label>
+              Latitude -87 to -90:
+              <input type="number" name="lat" step='any' min='-90' max='-87' value={formData.lat} onChange={handleChange} required/>
+            </label>
+            <label>
+              Longitude -180 to 180:
+              <input type="number" name="long" step='any' min='-180' max='180' value={formData.long} onChange={handleChange} required/>
+            </label>
+            <button type='submit'>Calculate</button>
+          </form>
         </div>
         <button
           type="button"
