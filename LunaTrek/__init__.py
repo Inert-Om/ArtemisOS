@@ -15,9 +15,9 @@ path = resource_path("LunaTrek") + os.sep
 
 # DEMs
 dems = [['ldem_87s_5mpp.tif', 12000], ['LDEM_83S_10MPP_ADJ.tiff', 25000], ['LDEM_80S_20MPP_ADJ.tiff', 55000], ['LDEM_75S_30MPP_ADJ.tiff', 100000], ['LDEM_60S_60MPP_ADJ.tiff', 200000]]
-psrs = []
+psrs = ['LPSR_80S_20MPP_ADJ.tiff']
 present_dems = [[pdems,dist] for dem, dist in dems if os.path.isfile(pdems:=os.path.join(path,'DEMs',dem))]
-present_psrs = [[ppsr, dist] for [psr, dist] in psrs if os.path.isfile(ppsr:=path+'PSR/'+psr)]
+present_psrs = [ppsr for psr in psrs if os.path.isfile(ppsr:=os.path.join(path,'PSR/',psr))]
 
 # SPICE Kernels
 spice.furnsh(path + "naif0012.tls") # leapseconds kernel: converts utc to et
@@ -28,17 +28,11 @@ spice.furnsh(path + "de440.bsp") # Ephemeris kernel: contains trajectories of ce
 
 
 class geoTIFF():
-    def __init__(self):
-        pass
-
-
-class DEM(geoTIFF):
-    def __init__(self, lp ,dem_path, range_m):
-        super().__init__()
+    def __init__(self, lp, tif_path):
         self.lp = lp
         self.obs_xy = self.getxy(self.lp.up)
-        self.range_m = range_m
-        with rasterio.open(dem_path) as src:
+
+        with rasterio.open(tif_path) as src:
             self.crs = src.crs
             self.res_mpp = src.res[0]
             self.transform = src.transform
@@ -46,6 +40,19 @@ class DEM(geoTIFF):
             self.A = np.array(self.inv_transform).reshape(3, 3)[:2, :2]
             self.b = np.array(self.inv_transform).reshape(3, 3)[:2, 2]
 
+    def getxy(self, vec_3d):
+        return (2.0 * self.lp.R_m * vec_3d[..., 1::-1]) / (1.0 - vec_3d[..., 2:3])
+    
+    def getcolrow(self, xy):
+        return np.floor(xy @ self.A.T + self.b).astype(np.int32)
+
+
+class DEM(geoTIFF):
+    def __init__(self, lp ,dem_path, range_m):
+        super().__init__(lp, dem_path)
+        self.range_m = range_m
+
+        with rasterio.open(dem_path) as src:
             self.obs_colrow = self.getcolrow(self.obs_xy)
             self.psi_max = range_m/self.lp.R_m
             self.radius_px = int(np.ceil(2*self.lp.R_m*(np.tan(np.pi/4+(self.lp.lat+self.psi_max)/2) - np.tan(np.pi/4 + self.lp.lat/2))/self.res_mpp))
@@ -56,16 +63,14 @@ class DEM(geoTIFF):
             self.data = src.read(1, window=Window(col_off=self.col_off, row_off=self.row_off, width=self.size, height=self.size), boundless=True, fill_value=src.nodata)
         self.obs_height = self.data[self.radius_px, self.radius_px]
 
-    def getxy(self, vec_3d):
-        return (2.0 * self.lp.R_m * vec_3d[..., 1::-1]) / (1.0 - vec_3d[..., 2:3])
-    
-    def getcolrow(self, xy):
-        return np.floor(xy @ self.A.T + self.b).astype(np.int32)
-
 
 class PSR(geoTIFF):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, lp, psr_path):
+        super().__init__(lp, psr_path)
+        with rasterio.open(psr_path) as src:
+            self.obs_colrow = self.getcolrow(self.obs_xy)
+            self.data = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata)
+        self.is_psr = self.data.item()
 
 
 class CelestialBody():
@@ -127,6 +132,7 @@ class LunaPosition():
         })
         self.df['et'] = spice.str2et(self.df['iso_utc_str'])
 
+        self.psr = PSR(self, present_psrs[0])
         self.terrain_5mpp = DEM(self, present_dems[0][0], present_dems[0][1])
         self.sun = CelestialBody(self, "SUN", "MOON")
         self.earth = CelestialBody(self, "EARTH", "MOON")
