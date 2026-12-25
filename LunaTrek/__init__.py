@@ -44,28 +44,41 @@ class geoTIFF():
     def getxy(self, vec_3d):
         return (2.0 * self.lp.R_m * vec_3d[..., 1::-1]) / (1.0 - vec_3d[..., 2:3])
     
-    def getcolrow(self, xy):
-        return np.floor(xy @ self.A.T + self.b).astype(np.int32)
+    def getcolrow(self, xy, b_off=0):
+        b = self.b - b_off
+        return np.floor(xy @ self.A.T + b).astype(np.int32)
 
     def ismissing(self, value):
         return np.isclose(value, self.nodata, rtol=0, atol=0, equal_nan=True)
 
 
 class DEM(geoTIFF):
-    def __init__(self, lp ,dem_path, range_m):
+    def __init__(self, lp ,dem_path, range_start, range_end):
         super().__init__(lp, dem_path)
-        self.range_m = range_m
+        self.range_end = range_end
 
         with rasterio.open(dem_path) as src:
-            self.obs_colrow = self.getcolrow(self.obs_xy)
-            self.psi_max = range_m/self.lp.R_m
+            self.psi_max = range_end/self.lp.R_m
             self.radius_px = int(np.ceil(2*self.lp.R_m*(np.tan(np.pi/4+(self.lp.lat+self.psi_max)/2) - np.tan(np.pi/4 + self.lp.lat/2))/self.res_mpp))
+            self.obs_colrow = self.getcolrow(self.obs_xy)
+            self.colrow_off = self.obs_colrow.astype(np.int32) - self.radius_px
             self.size = 2 * self.radius_px + 1
-            self.col_off = int(self.obs_colrow[0]) - self.radius_px
-            self.row_off = int(self.obs_colrow[1]) - self.radius_px
-
-            self.data = src.read(1, window=Window(col_off=self.col_off, row_off=self.row_off, width=self.size, height=self.size), boundless=True, fill_value=src.nodata)
+            self.data = src.read(1, window=Window(col_off=self.colrow_off[0], row_off=self.colrow_off[1], width=self.size, height=self.size), boundless=True, fill_value=src.nodata)
         self.obs_height = self.data[self.radius_px, self.radius_px]
+
+        # Pre compute critical angles with azimuth angles 0 to 360 with step size 0.25 degrees
+        self.az_rad = np.deg2rad(np.arange(0, 360, 0.25))
+        self.h = np.outer(np.cos(self.az_rad), self.lp.north) + np.outer(np.sin(self.az_rad), self.lp.east)
+        self.d = np.arange(range_start+self.res_mpp, range_end + 0.5 * self.res_mpp, self.res_mpp)
+        self.psi = (self.d/self.lp.R_m)[None, :, None]
+        self.p = self.lp.up[None, None, :] * np.cos(self.psi) + self.h[:, None, :] * np.sin(self.psi)
+        self.xy = self.getxy(self.p)
+        self.colrow = self.getcolrow(self.xy, b_off=self.colrow_off)
+        self.heights = self.data[self.colrow[..., 1], self.colrow[..., 0]]
+        self.R_heights = self.lp.R_m + self.heights
+        self.vh = np.stack((self.R_heights * np.sin(self.psi[:, :, 0]), self.R_heights * np.cos(self.psi[:, :, 0]) - (self.lp.R_m + self.obs_height)), axis=-1)
+        self.theta_rad = np.arctan2(self.vh[..., 1], self.vh[..., 0])
+        self.critical_rad = np.nanmax(self.theta_rad, axis=1)
 
 
 class PSR(geoTIFF):
@@ -99,19 +112,11 @@ class CelestialBody():
         self.az_rad = np.arctan2(self.e_comp, self.n_comp)
         self.lp.df['{}_Az'.format(targetbody)] = np.rad2deg(self.az_rad)
 
-        # Critical Elevation Angle
-        self.h = np.outer(np.cos(self.az_rad), self.lp.north) + np.outer(np.sin(self.az_rad), self.lp.east)
-        self.d = np.arange(self.lp.terrain_5mpp.res_mpp, self.lp.terrain_5mpp.range_m + 1, self.lp.terrain_5mpp.res_mpp)
-        self.psi = (self.d/self.lp.R_m)[None, :, None]
-        self.p = self.lp.up[None, None, :] * np.cos(self.psi) + self.h[:, None, :] * np.sin(self.psi)
-        self.xy = self.lp.terrain_5mpp.getxy(self.p)
-        self.colrow = self.lp.terrain_5mpp.getcolrow(self.xy)
-        self.colrow_local = self.colrow - np.array([self.lp.terrain_5mpp.col_off, self.lp.terrain_5mpp.row_off], dtype=np.int32)
-        self.heights = self.lp.terrain_5mpp.data[self.colrow_local[..., 1], self.colrow_local[..., 0]]
-        self.R_heights = self.lp.R_m + self.heights
-        self.vh = np.stack((self.R_heights * np.sin(self.psi[:, :, 0]), self.R_heights * np.cos(self.psi[:, :, 0]) - (self.lp.R_m + self.lp.terrain_5mpp.obs_height)), axis=-1)
-        self.theta_rad = np.arctan2(self.vh[..., 1], self.vh[..., 0])
-        self.crit_rad = np.nanmax(self.theta_rad, axis=1)
+        # Critical Elevation Angle by snapping azimuth angles to precomputed azimuth angles
+        step_rad = np.deg2rad(0.25)
+        num_bins = len(self.lp.dem_5mpp.critical_rad)
+        idx = np.round((self.az_rad % (2 * np.pi)) / step_rad).astype(np.int32) % num_bins
+        self.crit_rad = self.lp.dem_5mpp.critical_rad[idx]
         self.lp.df['{}_Crit'.format(targetbody)] = np.rad2deg(self.crit_rad)
 
 
@@ -145,7 +150,8 @@ class LunaPosition():
         self.is_psr = self.ifPSR()
 
         # DEMs
-        self.terrain_5mpp = DEM(self, present_dems[0][0], present_dems[0][1])
+        self.d_limit = 0
+        self.dem_5mpp = DEM(self, present_dems[0][0], 0, present_dems[0][1])
         self.sun = CelestialBody(self, "SUN", "MOON")
         self.earth = CelestialBody(self, "EARTH", "MOON")
 
