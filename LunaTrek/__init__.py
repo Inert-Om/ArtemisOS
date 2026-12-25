@@ -15,7 +15,7 @@ path = resource_path("LunaTrek") + os.sep
 
 # DEMs
 dems = [['ldem_87s_5mpp.tif', 12000], ['LDEM_83S_10MPP_ADJ.tiff', 25000], ['LDEM_80S_20MPP_ADJ.tiff', 55000], ['LDEM_75S_30MPP_ADJ.tiff', 100000], ['LDEM_60S_60MPP_ADJ.tiff', 200000]]
-psrs = ['LPSR_80S_20MPP_ADJ.tiff']
+psrs = ['LPSR_80S_20MPP_ADJ.tiff', 'LPSR_75S_120M_201608.tiff', 'LPSR_65S_240M_201608.tiff']
 present_dems = [[pdems,dist] for dem, dist in dems if os.path.isfile(pdems:=os.path.join(path,'DEMs',dem))]
 present_psrs = [ppsr for psr in psrs if os.path.isfile(ppsr:=os.path.join(path,'PSR/',psr))]
 
@@ -35,6 +35,7 @@ class geoTIFF():
         with rasterio.open(tif_path) as src:
             self.crs = src.crs
             self.res_mpp = src.res[0]
+            self.nodata = src.nodata
             self.transform = src.transform
             self.inv_transform = ~src.transform
             self.A = np.array(self.inv_transform).reshape(3, 3)[:2, :2]
@@ -45,6 +46,9 @@ class geoTIFF():
     
     def getcolrow(self, xy):
         return np.floor(xy @ self.A.T + self.b).astype(np.int32)
+
+    def ismissing(self, value):
+        return np.isclose(value, self.nodata, rtol=0, atol=0, equal_nan=True)
 
 
 class DEM(geoTIFF):
@@ -68,9 +72,13 @@ class PSR(geoTIFF):
     def __init__(self, lp, psr_path):
         super().__init__(lp, psr_path)
         with rasterio.open(psr_path) as src:
+            self.scales = src.scales[0]
+            self.offset = src.offsets[0]
             self.obs_colrow = self.getcolrow(self.obs_xy)
-            self.data = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata)
-        self.is_psr = self.data.item()
+            self.data = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata).item()
+
+        self.is_nan = self.ismissing(self.data)
+        self.is_psr = self.data * self.scales + self.offset if not self.is_nan else -1.0
 
 
 class CelestialBody():
@@ -132,7 +140,18 @@ class LunaPosition():
         })
         self.df['et'] = spice.str2et(self.df['iso_utc_str'])
 
-        self.psr = PSR(self, present_psrs[0])
+        # See if the location is a PSR: -1 for outside dataset, 0 if not a PSR and 1 if a PSR
+        self.psrs = [PSR(self, path) for path in present_psrs]
+        self.is_psr = self.ifPSR()
+
+        # DEMs
         self.terrain_5mpp = DEM(self, present_dems[0][0], present_dems[0][1])
         self.sun = CelestialBody(self, "SUN", "MOON")
         self.earth = CelestialBody(self, "EARTH", "MOON")
+
+    def ifPSR(self):
+        for psr in self.psrs:
+            if psr.is_psr!=-1:
+                return psr.is_psr
+        return -1.0
+            
