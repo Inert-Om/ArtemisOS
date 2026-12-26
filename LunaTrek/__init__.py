@@ -53,7 +53,7 @@ class geoTIFF():
 
 
 class DEM(geoTIFF):
-    def __init__(self, lp ,dem_path, range_start, range_end):
+    def __init__(self, lp ,dem_path, range_start, range_end, az_res_deg=0.25):
         super().__init__(lp, dem_path)
         self.range_end = range_end
 
@@ -67,7 +67,7 @@ class DEM(geoTIFF):
         self.obs_height = self.data[self.radius_px, self.radius_px]
 
         # Pre compute critical angles with azimuth angles 0 to 360 with step size 0.25 degrees
-        self.az_rad = np.deg2rad(np.arange(0, 360, 0.25))
+        self.az_rad = np.deg2rad(np.arange(0, 360, az_res_deg))
         self.h = np.outer(np.cos(self.az_rad), self.lp.north) + np.outer(np.sin(self.az_rad), self.lp.east)
         self.d = np.arange(range_start+self.res_mpp, range_end + 0.5 * self.res_mpp, self.res_mpp)
         self.psi = (self.d/self.lp.R_m)[None, :, None]
@@ -79,6 +79,10 @@ class DEM(geoTIFF):
         self.vh = np.stack((self.R_heights * np.sin(self.psi[:, :, 0]), self.R_heights * np.cos(self.psi[:, :, 0]) - (self.lp.R_m + self.obs_height)), axis=-1)
         self.theta_rad = np.arctan2(self.vh[..., 1], self.vh[..., 0])
         self.critical_rad = np.nanmax(self.theta_rad, axis=1)
+
+        # add the 360 degree too for interpolation
+        self.az_rad = np.append(self.az_rad, 2 * np.pi)
+        self.critical_rad = np.append(self.critical_rad, self.critical_rad[0])
 
 
 class PSR(geoTIFF):
@@ -112,11 +116,8 @@ class CelestialBody():
         self.az_rad = np.arctan2(self.e_comp, self.n_comp)
         self.lp.df['{}_Az'.format(targetbody)] = np.rad2deg(self.az_rad)
 
-        # Critical Elevation Angle by snapping azimuth angles to precomputed azimuth angles
-        step_rad = np.deg2rad(0.25)
-        num_bins = len(self.lp.dem_5mpp.critical_rad)
-        idx = np.round((self.az_rad % (2 * np.pi)) / step_rad).astype(np.int32) % num_bins
-        self.crit_rad = self.lp.dem_5mpp.critical_rad[idx]
+        # Critical Elevation Angle by interpolating precomputed azimuth angles to celestial body's azimuthal angle
+        self.crit_rad = np.interp(self.az_rad % (np.pi * 2), self.lp.dem_5mpp.az_rad, self.lp.dem_5mpp.critical_rad)
         self.lp.df['{}_Crit'.format(targetbody)] = np.rad2deg(self.crit_rad)
 
 
