@@ -53,7 +53,7 @@ class geoTIFF():
 
 
 class DEM(geoTIFF):
-    def __init__(self, lp ,dem_path, range_end, range_start=0, az_res_deg=0.25):
+    def __init__(self, lp ,dem_path, range_end, h, d_start=0):
         super().__init__(lp, dem_path)
         self.range_end = range_end
 
@@ -63,28 +63,63 @@ class DEM(geoTIFF):
             self.obs_colrow = self.getcolrow(self.obs_xy)
             self.colrow_off = self.obs_colrow.astype(np.int32) - self.radius_px
             self.size = 2 * self.radius_px + 1
-            self.data = src.read(1, window=Window(col_off=self.colrow_off[0], row_off=self.colrow_off[1], width=self.size, height=self.size), boundless=True, fill_value=src.nodata)
-        self.obs_height = self.data[self.radius_px, self.radius_px]
+            raw_data = src.read(1, window=Window(col_off=self.colrow_off[0], row_off=self.colrow_off[1], width=self.size, height=self.size), boundless=True, fill_value=src.nodata)
+
+            # Convert tiff sentinel nodata values to real np.nan
+            self.data = raw_data.astype(np.float32)
+            if src.nodata is not None:
+                self.data[self.data == src.nodata] = np.nan
+        
+        self.obs_height = float(self.data[self.radius_px, self.radius_px])
 
         # Pre compute critical angles with azimuth angles 0 to 360 with step size 0.25 degrees
-        self.az_rad = np.deg2rad(np.arange(0, 360, az_res_deg))
-        self.h = np.outer(np.cos(self.az_rad), self.lp.north) + np.outer(np.sin(self.az_rad), self.lp.east)
-        self.d = np.arange(range_start+self.res_mpp, range_end + 0.5 * self.res_mpp, self.res_mpp)
+        self.d = np.arange(d_start+self.res_mpp, range_end + 0.5 * self.res_mpp, self.res_mpp)
         self.psi = (self.d/self.lp.R_m)[None, :, None]
-        self.p = self.lp.up[None, None, :] * np.cos(self.psi) + self.h[:, None, :] * np.sin(self.psi)
+        self.p = self.lp.up[None, None, :] * np.cos(self.psi) + h[:, None, :] * np.sin(self.psi)
         self.xy = self.getxy(self.p)
         self.colrow = self.getcolrow(self.xy, b_off=self.colrow_off)
         self.heights = self.data[self.colrow[..., 1], self.colrow[..., 0]]
-        self.R_heights = self.lp.R_m + self.heights
-        self.vh = np.stack((self.R_heights * np.sin(self.psi[:, :, 0]), self.R_heights * np.cos(self.psi[:, :, 0]) - (self.lp.R_m + self.obs_height)), axis=-1)
-        self.theta_rad = np.arctan2(self.vh[..., 1], self.vh[..., 0])
-        self.critical_rad = np.nanmax(self.theta_rad, axis=1)
 
 
 class DEMs:
-    def __init__(self, lp, present_dems):
-        self.covered_until = 0
-        self.dems = [DEM(lp, dem_info[0], dem_info[1], self.covered_until) for dem_info in present_dems]
+    def __init__(self, lp, present_dems, az_res_deg=0.25):
+        self.lp = lp
+        self.az_rad = np.deg2rad(np.arange(0, 360, az_res_deg))
+        n_rays = len(self.az_rad)
+
+        self.h = np.outer(np.cos(self.az_rad), self.lp.north) + np.outer(np.sin(self.az_rad), self.lp.east)
+
+        self.covered_until = np.zeros(n_rays, dtype=np.float64)
+        self.critical_rad = np.full(n_rays, -np.pi/2.0, dtype=np.float64)
+        self.obs_height = np.nan
+        self.dems = []
+
+        for dem_path, range_end in present_dems:
+            d_start = float(np.min(self.covered_until))
+            if d_start >= range_end: continue
+
+            dem = DEM(lp, dem_path, range_end, self.h, d_start)
+            self.dems.append(dem)
+
+            # Lock observer height at finest DEM that covers the observer
+            if np.isnan(self.obs_height) and not np.isnan(dem.obs_height):
+                self.obs_height = dem.obs_height
+
+            active_mask = dem.d[None, :] > self.covered_until[:, None]
+            valid_heights = np.where(active_mask, dem.heights, np.nan)
+
+            has_valid = ~np.isnan(valid_heights)
+            max_valid_d = np.max(np.where(has_valid, dem.d[None, :], 0.0), axis=1)
+            self.covered_until = np.maximum(self.covered_until, max_valid_d)
+
+            R_heights = self.lp.R_m + valid_heights
+            psi_2d = dem.psi[:, :, 0]
+            vh_x = R_heights * np.sin(psi_2d)
+            vh_y = R_heights * np.cos(psi_2d) - (self.lp.R_m + self.obs_height)
+
+            theta_rad = np.arctan2(vh_y, vh_x)
+            tier_crit = np.nanmax(theta_rad, axis=1)
+            self.critical_rad = np.fmax(self.critical_rad, tier_crit)
 
 
 class PSR(geoTIFF):
@@ -94,23 +129,25 @@ class PSR(geoTIFF):
             self.scales = src.scales[0]
             self.offset = src.offsets[0]
             self.obs_colrow = self.getcolrow(self.obs_xy)
-            self.data = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata).item()
+            raw_data = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata).item()
 
-        self.is_nan = self.ismissing(self.data)
-        self.is_psr = self.data * self.scales + self.offset if not self.is_nan else -1.0    #-1: not in dataset, 0: not PSR, 1: is a PSR
+            # Convert tiff sentinel nodata values to real np.nan
+            self.data = raw_data.astype(np.float32)
+            if src.nodata is not None:
+                self.data[self.data == src.nodata] = np.nan
+
+        self.is_psr = self.data * self.scales + self.offset
 
 
 class PSRs:
     def __init__(self, lp, present_psrs):
-        self.psrs = [PSR(lp, path) for path in present_psrs]
-        self.is_psr = self.ifPSR()
+        self.lp = lp
+        self.is_psr = np.nan
 
-    # See if the location is a PSR: -1 for outside dataset, 0 if not a PSR and 1 if a PSR
-    def ifPSR(self):
-        for psr in self.psrs:
-            if psr.is_psr!=-1:
-                return psr.is_psr
-        return -1.0   
+        for psr_path in present_psrs:
+            psr = PSR(self.lp, psr_path)
+            if np.isnan(self.is_psr) and not np.isnan(psr.is_psr):
+                self.is_psr = psr.is_psr 
 
 
 class CelestialBody():
@@ -132,7 +169,7 @@ class CelestialBody():
         self.lp.df['{}_Az'.format(targetbody)] = np.rad2deg(self.az_rad)
 
         # Critical Elevation Angle by interpolating precomputed azimuth angles to celestial body's azimuthal angle
-        self.crit_rad = np.interp(self.az_rad, self.lp.dem_5mpp.az_rad, self.lp.dem_5mpp.critical_rad, period=2*np.pi)
+        self.crit_rad = np.interp(self.az_rad, self.lp.dems.az_rad, self.lp.dems.critical_rad, period=2*np.pi)
         self.lp.df['{}_Crit'.format(targetbody)] = np.rad2deg(self.crit_rad)
 
 
@@ -165,12 +202,8 @@ class LunaPosition():
         self.psrs = PSRs(self, present_psrs)
 
         # DEMs
-        self.dem_5mpp = DEM(self, present_dems[0][0], present_dems[0][1])
         self.dems = DEMs(self, present_dems)
 
         # Celestial Bodies: Sun and Earth
         self.sun = CelestialBody(self, "SUN", "MOON")
         self.earth = CelestialBody(self, "EARTH", "MOON")
-
-
-            
