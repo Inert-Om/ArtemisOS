@@ -80,10 +80,6 @@ class DEM(geoTIFF):
         self.theta_rad = np.arctan2(self.vh[..., 1], self.vh[..., 0])
         self.critical_rad = np.nanmax(self.theta_rad, axis=1)
 
-        # add the 360 degree too for interpolation
-        self.az_rad = np.append(self.az_rad, 2 * np.pi)
-        self.critical_rad = np.append(self.critical_rad, self.critical_rad[0])
-
 
 class PSR(geoTIFF):
     def __init__(self, lp, psr_path):
@@ -117,7 +113,7 @@ class CelestialBody():
         self.lp.df['{}_Az'.format(targetbody)] = np.rad2deg(self.az_rad)
 
         # Critical Elevation Angle by interpolating precomputed azimuth angles to celestial body's azimuthal angle
-        self.crit_rad = np.interp(self.az_rad % (np.pi * 2), self.lp.dem_5mpp.az_rad, self.lp.dem_5mpp.critical_rad)
+        self.crit_rad = np.interp(self.az_rad, self.lp.dem_5mpp.az_rad, self.lp.dem_5mpp.critical_rad, period=2*np.pi)
         self.lp.df['{}_Crit'.format(targetbody)] = np.rad2deg(self.crit_rad)
 
 
