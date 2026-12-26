@@ -14,10 +14,10 @@ path = resource_path("LunaTrek") + os.sep
 
 
 # DEMs
-dems = [['ldem_87s_5mpp.tif', 12000], ['LDEM_83S_10MPP_ADJ.tiff', 25000], ['LDEM_80S_20MPP_ADJ.tiff', 55000], ['LDEM_75S_30MPP_ADJ.tiff', 100000], ['LDEM_60S_60MPP_ADJ.tiff', 200000]]
+dems = [['ldem_87s_5mpp.tif', 10000], ['LDEM_83S_10MPP_ADJ.tiff', 20000], ['LDEM_80S_20MPP_ADJ.tiff', 50000], ['LDEM_75S_30MPP_ADJ.tiff', 100000], ['LDEM_60S_60MPP_ADJ.tiff', 200000]]
 psrs = ['LPSR_80S_20MPP_ADJ.tiff', 'LPSR_75S_120M_201608.tiff', 'LPSR_65S_240M_201608.tiff']
 present_dems = [[pdems,dist] for dem, dist in dems if os.path.isfile(pdems:=os.path.join(path,'DEMs',dem))]
-present_psrs = [ppsr for psr in psrs if os.path.isfile(ppsr:=os.path.join(path,'PSR/',psr))]
+present_psrs = [ppsr for psr in psrs if os.path.isfile(ppsr:=os.path.join(path,'PSR',psr))]
 
 # SPICE Kernels
 spice.furnsh(path + "naif0012.tls") # leapseconds kernel: converts utc to et
@@ -53,13 +53,13 @@ class geoTIFF():
 
 
 class DEM(geoTIFF):
-    def __init__(self, lp ,dem_path, range_start, range_end, az_res_deg=0.25):
+    def __init__(self, lp ,dem_path, range_end, range_start=0, az_res_deg=0.25):
         super().__init__(lp, dem_path)
         self.range_end = range_end
 
         with rasterio.open(dem_path) as src:
             self.psi_max = range_end/self.lp.R_m
-            self.radius_px = int(np.ceil(2*self.lp.R_m*(np.tan(np.pi/4+(self.lp.lat+self.psi_max)/2) - np.tan(np.pi/4 + self.lp.lat/2))/self.res_mpp))
+            self.radius_px = int(np.ceil(2*self.lp.R_m*(np.tan(np.pi/4+(self.lp.lat+self.psi_max)/2) - np.tan(np.pi/4 + self.lp.lat/2))/self.res_mpp)) + 2
             self.obs_colrow = self.getcolrow(self.obs_xy)
             self.colrow_off = self.obs_colrow.astype(np.int32) - self.radius_px
             self.size = 2 * self.radius_px + 1
@@ -81,6 +81,12 @@ class DEM(geoTIFF):
         self.critical_rad = np.nanmax(self.theta_rad, axis=1)
 
 
+class DEMs:
+    def __init__(self, lp, present_dems):
+        self.covered_until = 0
+        self.dems = [DEM(lp, dem_info[0], dem_info[1], self.covered_until) for dem_info in present_dems]
+
+
 class PSR(geoTIFF):
     def __init__(self, lp, psr_path):
         super().__init__(lp, psr_path)
@@ -91,7 +97,20 @@ class PSR(geoTIFF):
             self.data = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata).item()
 
         self.is_nan = self.ismissing(self.data)
-        self.is_psr = self.data * self.scales + self.offset if not self.is_nan else -1.0
+        self.is_psr = self.data * self.scales + self.offset if not self.is_nan else -1.0    #-1: not in dataset, 0: not PSR, 1: is a PSR
+
+
+class PSRs:
+    def __init__(self, lp, present_psrs):
+        self.psrs = [PSR(lp, path) for path in present_psrs]
+        self.is_psr = self.ifPSR()
+
+    # See if the location is a PSR: -1 for outside dataset, 0 if not a PSR and 1 if a PSR
+    def ifPSR(self):
+        for psr in self.psrs:
+            if psr.is_psr!=-1:
+                return psr.is_psr
+        return -1.0   
 
 
 class CelestialBody():
@@ -142,19 +161,16 @@ class LunaPosition():
         })
         self.df['et'] = spice.str2et(self.df['iso_utc_str'])
 
-        # See if the location is a PSR: -1 for outside dataset, 0 if not a PSR and 1 if a PSR
-        self.psrs = [PSR(self, path) for path in present_psrs]
-        self.is_psr = self.ifPSR()
+        # PSRs
+        self.psrs = PSRs(self, present_psrs)
 
         # DEMs
-        self.d_limit = 0
-        self.dem_5mpp = DEM(self, present_dems[0][0], 0, present_dems[0][1])
+        self.dem_5mpp = DEM(self, present_dems[0][0], present_dems[0][1])
+        self.dems = DEMs(self, present_dems)
+
+        # Celestial Bodies: Sun and Earth
         self.sun = CelestialBody(self, "SUN", "MOON")
         self.earth = CelestialBody(self, "EARTH", "MOON")
 
-    def ifPSR(self):
-        for psr in self.psrs:
-            if psr.is_psr!=-1:
-                return psr.is_psr
-        return -1.0
+
             
