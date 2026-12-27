@@ -131,9 +131,9 @@ class DEMs:
             tier_crit = np.nanmax(theta_rad, axis=1)
             self.critical_rad = np.fmax(self.critical_rad, tier_crit)
 
-        self.slope_deg, self.aspect_deg = self._slope_and_aspect()
+        self.slope_deg, self.aspect_deg, self.roughness_m = self._terrain_metrics()
 
-    def _slope_and_aspect(self):
+    def _terrain_metrics(self):
         patch = self.local_patch
         res = self.local_res_mpp
         if patch is None or np.isnan(patch).any():
@@ -145,7 +145,9 @@ class DEMs:
 
         slope_deg = float(np.rad2deg(np.arctan(np.hypot(dz_dx, dz_dy))))
         aspect_deg = float(np.rad2deg(np.arctan2(-dz_dx, -dz_dy)) % 360)
-        return slope_deg, aspect_deg
+
+        roughness_m = float(np.std(patch))
+        return slope_deg, aspect_deg, roughness_m
 
 
 class PSR(geoTIFF):
@@ -239,7 +241,15 @@ class LunaTrek(LunaPosition):
 
         self.optimal_windows = self._optimal_landing_windows()
 
-    def _optimal_landing_windows(self, sun_margin_deg=0.0):
+    def _max_outage_hours(self, vis_series, step_hours):
+        outage = ~vis_series
+        if not outage.any():
+            return 0.0
+        block_id = (outage != outage.shift()).cumsum()
+        max_steps = outage.groupby(block_id).sum().max()
+        return float(max_steps * step_hours)
+
+    def _analyze_visibility(self, sun_margin_deg=0.0):
         sun_vis = self.df["SUN_Elev"] > (self.df["SUN_Crit"] + sun_margin_deg)
         earth_vis = self.df["EARTH_Elev"] > self.df["EARTH_Crit"]
 
@@ -266,6 +276,8 @@ class LunaTrek(LunaPosition):
                 avg_earth_el = np.nan
                 avg_earth_az = np.nan
 
+            sun_clearance = grp["SUN_Elev"] - grp['SUN_Crit']
+
             windows.append({
                 "start_utc": grp["datetime_utc"].iloc[0],
                 "end_utc": grp["datetime_utc"].iloc[-1],
@@ -274,9 +286,37 @@ class LunaTrek(LunaPosition):
                 "earth_coverage_pct": round((earth_hours / sun_hours) * 100.0, 1),
                 "avg_sun_elev_deg": round(float(grp["SUN_Elev"].mean()), 3),
                 "max_sun_elev_deg": round(float(grp["SUN_Elev"].max()), 3),
+                "mean_sun_clearance_deg": round(float(sun_clearance.mean()), 3),
                 "avg_sun_az_deg": round(avg_sun_az, 2),
                 "avg_earth_elev_deg": avg_earth_el,
                 "avg_earth_az_deg": avg_earth_az,
             })
 
-        return sorted(windows, key=lambda w: (round(w['sun_duration_h'] / 4.0), w['earth_overlap_h']), reverse=True)
+        ranked_windows = sorted(windows, key=lambda w: (round(w['sun_duration_h'] / 4.0), w['earth_overlap_h']), reverse=True)
+
+        lit_df = self.df[sun_vis]
+        if not lit_df.empty:
+            all_clearance = lit_df["SUN_Elev"] - lit_df["SUN_Crit"]
+            mean_clearance = round(float(all_clearance.mean()), 3)
+            max_clearance = round(float(all_clearance.max()), 3)
+        else:
+            mean_clearance = 0.0
+            max_clearance = 0.0
+
+        summary = {
+            "total_sun_pct": round(float(sun_vis.mean() * 100.0), 2),
+            "max_eclipse_hours": self._max_outage_hours(sun_vis, step_hours),
+            "total_earth_pct": round(float(earth_vis.mean() * 100.0), 2),
+            "max_earth_blackout_hours": self._max_outage_hours(
+                earth_vis, step_hours
+            ),
+            "mean_sun_clearance_deg": mean_clearance,
+            "max_sun_clearance_deg": max_clearance,
+            "slope_deg": round(self.slope_deg, 2),
+            "aspect_deg": round(self.aspect_deg, 2),
+            "roughness_m": self.roughness_m,
+            "elevation_m": round(float(self.dems.obs_height), 2),
+            "is_psr": self.psrs.is_psr,
+        }
+
+        return ranked_windows, summary
