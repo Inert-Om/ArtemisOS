@@ -125,18 +125,14 @@ class DEMs:
 class PSR(geoTIFF):
     def __init__(self, lp, psr_path):
         super().__init__(lp, psr_path)
+        self.obs_colrow = self.getcolrow(self.obs_xy)
+
         with rasterio.open(psr_path) as src:
-            self.scales = src.scales[0]
-            self.offset = src.offsets[0]
-            self.obs_colrow = self.getcolrow(self.obs_xy)
-            raw_data = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata).item()
-
-            # Convert tiff sentinel nodata values to real np.nan
-            self.data = raw_data.astype(np.float32)
-            if src.nodata is not None:
-                self.data[self.data == src.nodata] = np.nan
-
-        self.is_psr = self.data * self.scales + self.offset
+            val = src.read(1, window=Window(col_off = self.obs_colrow[0], row_off = self.obs_colrow[1], width=1, height=1), boundless=True, fill_value=src.nodata)[0, 0]
+            if src.nodata is not None and val == src.nodata:
+                self.is_psr = np.nan
+            else:
+                self.is_psr = float(val) * src.scales[0] + src.offsets[0]
 
 
 class PSRs:
@@ -148,6 +144,7 @@ class PSRs:
             psr = PSR(self.lp, psr_path)
             if np.isnan(self.is_psr) and not np.isnan(psr.is_psr):
                 self.is_psr = psr.is_psr 
+                break # stop is finer PSR dataset
 
 
 class CelestialBody():
@@ -176,7 +173,7 @@ class CelestialBody():
 class LunaPosition():
     R_km = 1737.4
     R_m = R_km * 1000
-    def __init__(self, lat, long, starttime, endtime, freq='2h', period=500):
+    def __init__(self, lat, long, starttime, endtime, freq='2h'):
         # store latitude and longitude in radians and degrees
         self.lat_deg = lat
         self.long_deg = long
@@ -207,3 +204,8 @@ class LunaPosition():
         # Celestial Bodies: Sun and Earth
         self.sun = CelestialBody(self, "SUN", "MOON")
         self.earth = CelestialBody(self, "EARTH", "MOON")
+
+
+class LunaTrek(LunaPosition):
+    def __init__(self, lat, long, starttime, endtime, freq='2h'):
+        super().__init__(lat, long, starttime, endtime, freq)
