@@ -131,6 +131,22 @@ class DEMs:
             tier_crit = np.nanmax(theta_rad, axis=1)
             self.critical_rad = np.fmax(self.critical_rad, tier_crit)
 
+        self.slope_deg, self.aspect_deg = self._slope_and_aspect()
+
+    def _slope_and_aspect(self):
+        patch = self.local_patch
+        res = self.local_res_mpp
+        if patch is None or np.isnan(patch).any():
+            return np.nan, np.nan
+
+        # Horn's weighted 3x3 method to calculate slope angle
+        dz_dx = ((patch[0,2]+2*patch[1,2]+patch[2,2]) - (patch[0,0]+2*patch[1,0]+patch[2,0])) / (8.0 * res)
+        dz_dy = ((patch[0,0]+2*patch[0,1]+patch[0,2]) - (patch[2,0]+2*patch[2,1]+patch[2,2])) / (8.0 * res)
+
+        slope_deg = float(np.rad2deg(np.arctan(np.hypot(dz_dx, dz_dy))))
+        aspect_deg = float(np.rad2deg(np.arctan2(-dz_dx, -dz_dy)) % 360)
+        return slope_deg, aspect_deg
+
 
 class PSR(geoTIFF):
     def __init__(self, lp, psr_path):
@@ -220,18 +236,5 @@ class LunaTrek(LunaPosition):
     def __init__(self, lat, long, starttime, endtime, freq='2h'):
         super().__init__(lat, long, starttime, endtime, freq)
 
-        self.slope_deg, self.aspect_deg = self._compute_slope_and_aspect()
-
-    def _compute_slope_and_aspect(self):
-        patch = self.dems.local_patch
-        res = self.dems.local_res_mpp
-        if patch is None or np.isnan(patch).any():
-            return np.nan, np.nan
-
-        # Horn's weighted 3x3 method to calculate slope angle
-        dz_dx = ((patch[0,2]+2*patch[1,2]+patch[2,2]) - (patch[0,0]+2*patch[1,0]+patch[2,0])) / (8.0 * res)
-        dz_dy = ((patch[0,0]+2*patch[0,1]+patch[0,2]) - (patch[2,0]+2*patch[2,1]+patch[2,2])) / (8.0 * res)
-
-        slope_deg = float(np.rad2deg(np.arctan(np.hypot(dz_dx, dz_dy))))
-        aspect_deg = float(np.rad2deg(np.arctan2(-dz_dx, -dz_dy)) % 360)
-        return slope_deg, aspect_deg
+    def _optimal_landing_windows(self):
+        pass
