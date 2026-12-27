@@ -17,14 +17,14 @@ path = resource_path("LunaTrek") + os.sep
 dems = [['ldem_87s_5mpp.tif', 10000], ['LDEM_83S_10MPP_ADJ.tiff', 20000], ['LDEM_80S_20MPP_ADJ.tiff', 50000], ['LDEM_75S_30MPP_ADJ.tiff', 100000], ['LDEM_60S_60MPP_ADJ.tiff', 200000]]
 psrs = ['LPSR_80S_20MPP_ADJ.tiff', 'LPSR_75S_120M_201608.tiff', 'LPSR_65S_240M_201608.tiff']
 present_dems = [[pdems,dist] for dem, dist in dems if os.path.isfile(pdems:=os.path.join(path,'DEMs',dem))]
-present_psrs = [ppsr for psr in psrs if os.path.isfile(ppsr:=os.path.join(path,'PSR',psr))]
+present_psrs = [ppsr for psr in psrs if os.path.isfile(ppsr:=os.path.join(path,'PSRs',psr))]
 
 # SPICE Kernels
-spice.furnsh(path + "naif0012.tls") # leapseconds kernel: converts utc to et
-spice.furnsh(path + "pck00010.tpc") # planetary constants kernel: stores radii, flattening coeff and gravity parameters of celestial bodies
-spice.furnsh(path + "moon_de440_250416.tf") # text frame kernel: defined frame names and relationships for moon
-spice.furnsh(path + "moon_pa_de440_200625.bpc") # Binary pointing/Constants kernel: contains time orientation of moon
-spice.furnsh(path + "de440.bsp") # Ephemeris kernel: contains trajectories of celestial objects
+valid_exts = (".tls", ".tpc", ".tf", ".bpc", ".bsp", ".bc", ".ti", ".tsc")
+for filename in sorted(os.listdir(kerneldir_path:=os.path.join(path, 'SPICE_Kernels'))):
+    kernel_path = os.path.join(kerneldir_path, filename)
+    if os.path.isfile(kernel_path) and filename.lower().endswith(valid_exts):
+        spice.furnsh(kernel_path)
 
 
 class geoTIFF():
@@ -199,7 +199,7 @@ class CelestialBody():
 class LunaPosition():
     R_km = 1737.4
     R_m = R_km * 1000
-    def __init__(self, lat, long, starttime, endtime, freq='2h'):
+    def __init__(self, lat, long, starttime, endtime, freq_h='2h'):
         # store latitude and longitude in radians and degrees
         self.lat_deg = lat
         self.long_deg = long
@@ -214,7 +214,8 @@ class LunaPosition():
         # define the timestamps in utc and et
         self.starttime = pd.Timestamp(starttime)
         self.endtime = pd.Timestamp(endtime)
-        dates = pd.date_range(start=self.starttime, end=self.endtime, freq=freq)
+        self.freq_h = freq_h
+        dates = pd.date_range(start=self.starttime, end=self.endtime, freq=self.freq_h)
         self.df = pd.DataFrame({
             "datetime_utc": dates,
             "iso_utc_str": dates.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -233,8 +234,49 @@ class LunaPosition():
 
 
 class LunaTrek(LunaPosition):
-    def __init__(self, lat, long, starttime, endtime, freq='2h'):
-        super().__init__(lat, long, starttime, endtime, freq)
+    def __init__(self, lat, long, starttime, endtime, freq_h='2h'):
+        super().__init__(lat, long, starttime, endtime, freq_h)
 
-    def _optimal_landing_windows(self):
-        pass
+        self.optimal_windows = self._optimal_landing_windows()
+
+    def _optimal_landing_windows(self, sun_margin_deg=0.0):
+        sun_vis = self.df["SUN_Elev"] > (self.df["SUN_Crit"] + sun_margin_deg)
+        earth_vis = self.df["EARTH_Elev"] > self.df["EARTH_Crit"]
+
+        self.df["SUN_Visible"] = sun_vis
+        self.df["EARTH_Visible"] = earth_vis
+
+        block_id = (sun_vis != sun_vis.shift()).cumsum()
+        step_hours = pd.Timedelta(self.freq_h).total_seconds() / 3600.0
+
+        windows = []
+        for _, grp in self.df[sun_vis].groupby(block_id):
+            sun_hours = len(grp) * step_hours
+            earth_hours = float(grp['EARTH_Visible'].sum() * step_hours)
+
+            sun_az_rad = np.deg2rad(grp['SUN_Az'].to_numpy())
+            avg_sun_az = float(np.rad2deg(np.arctan2(np.mean(np.sin(sun_az_rad)), np.mean(np.cos(sun_az_rad)))) % 360)
+
+            earth_grp = grp[grp['EARTH_Visible']]
+            if not earth_grp.empty:
+                avg_earth_el = round(float(earth_grp['EARTH_Elev'].mean()), 3)
+                e_az_rad = np.deg2rad(earth_grp['EARTH_Az'].to_numpy())
+                avg_earth_az = float(np.rad2deg(np.arctan2(np.mean(np.sin(e_az_rad)), np.mean(np.cos(e_az_rad)))) % 360)
+            else:
+                avg_earth_el = np.nan
+                avg_earth_az = np.nan
+
+            windows.append({
+                "start_utc": grp["datetime_utc"].iloc[0],
+                "end_utc": grp["datetime_utc"].iloc[-1],
+                "sun_duration_h": round(sun_hours, 2),
+                "earth_overlap_h": round(earth_hours, 2),
+                "earth_coverage_pct": round((earth_hours / sun_hours) * 100.0, 1),
+                "avg_sun_elev_deg": round(float(grp["SUN_Elev"].mean()), 3),
+                "max_sun_elev_deg": round(float(grp["SUN_Elev"].max()), 3),
+                "avg_sun_az_deg": round(avg_sun_az, 2),
+                "avg_earth_elev_deg": avg_earth_el,
+                "avg_earth_az_deg": avg_earth_az,
+            })
+
+        return sorted(windows, key=lambda w: (round(w['sun_duration_h'] / 4.0), w['earth_overlap_h']), reverse=True)
