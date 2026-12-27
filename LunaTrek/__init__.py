@@ -72,6 +72,9 @@ class DEM(geoTIFF):
         
         self.obs_height = float(self.data[self.radius_px, self.radius_px])
 
+        r = self.radius_px
+        self.local_patch = self.data[r-1: r+2, r-1: r+2].copy()
+
         # Pre compute critical angles with azimuth angles 0 to 360 with step size 0.25 degrees
         self.d = np.arange(d_start+self.res_mpp, range_end + 0.5 * self.res_mpp, self.res_mpp)
         self.psi = (self.d/self.lp.R_m)[None, :, None]
@@ -92,6 +95,8 @@ class DEMs:
         self.covered_until = np.zeros(n_rays, dtype=np.float64)
         self.critical_rad = np.full(n_rays, -np.pi/2.0, dtype=np.float64)
         self.obs_height = np.nan
+        self.local_patch = None
+        self.local_res_mpp = None
         self.dems = []
 
         for dem_path, range_end in present_dems:
@@ -105,6 +110,11 @@ class DEMs:
             if np.isnan(self.obs_height) and not np.isnan(dem.obs_height):
                 self.obs_height = dem.obs_height
 
+            # Lock the local patch and its res_mpp at finest DEM
+            if self.local_patch is None and not np.isnan(dem.local_patch).any():
+                self.local_patch = dem.local_patch
+                self.local_res_mpp = dem.res_mpp
+            
             active_mask = dem.d[None, :] > self.covered_until[:, None]
             valid_heights = np.where(active_mask, dem.heights, np.nan)
 
@@ -209,3 +219,19 @@ class LunaPosition():
 class LunaTrek(LunaPosition):
     def __init__(self, lat, long, starttime, endtime, freq='2h'):
         super().__init__(lat, long, starttime, endtime, freq)
+
+        self.slope_deg, self.aspect_deg = self._compute_slope_and_aspect()
+
+    def _compute_slope_and_aspect(self):
+        patch = self.dems.local_patch
+        res = self.dems.local_res_mpp
+        if patch is None or np.isnan(patch).any():
+            return np.nan, np.nan
+
+        # Horn's weighted 3x3 method to calculate slope angle
+        dz_dx = ((patch[0,2]+2*patch[1,2]+patch[2,2]) - (patch[0,0]+2*patch[1,0]+patch[2,0])) / (8.0 * res)
+        dz_dy = ((patch[0,0]+2*patch[0,1]+patch[0,2]) - (patch[2,0]+2*patch[2,1]+patch[2,2])) / (8.0 * res)
+
+        slope_deg = float(np.rad2deg(np.arctan(np.hypot(dz_dx, dz_dy))))
+        aspect_deg = float(np.rad2deg(np.arctan2(-dz_dx, -dz_dy)) % 360)
+        return slope_deg, aspect_deg
