@@ -213,6 +213,14 @@ class LunaPosition():
         self.up = np.array([np.cos(self.lat) * np.cos(self.long), np.cos(self.lat) * np.sin(self.long), np.sin(self.lat)])
         self.obsvec = self.R_km * self.up
 
+        # DEMs
+        self.dems = DEMs(self, present_dems)
+        # PSRs
+        self.psrs = PSRs(self, present_psrs)
+
+        self.update_time(starttime, endtime, freq_h)
+
+    def update_time(self, starttime, endtime, freq_h="2h"):
         # define the timestamps in utc and et
         self.starttime = pd.Timestamp(starttime)
         self.endtime = pd.Timestamp(endtime)
@@ -224,12 +232,6 @@ class LunaPosition():
         })
         self.df['et'] = spice.str2et(self.df['iso_utc_str'])
 
-        # PSRs
-        self.psrs = PSRs(self, present_psrs)
-
-        # DEMs
-        self.dems = DEMs(self, present_dems)
-
         # Celestial Bodies: Sun and Earth
         self.sun = CelestialBody(self, "SUN", "MOON")
         self.earth = CelestialBody(self, "EARTH", "MOON")
@@ -239,7 +241,11 @@ class LunaTrek(LunaPosition):
     def __init__(self, lat, long, starttime, endtime, freq_h='2h'):
         super().__init__(lat, long, starttime, endtime, freq_h)
 
-        self.optimal_windows = self._optimal_landing_windows()
+        self.optimal_windows, self.site_summary = self._analyze_visibility()
+
+    def update_time(self, starttime, endtime, freq_h="2h"):
+        super().update_time(starttime, endtime, freq_h)
+        self.optimal_windows, self.site_summary = self._analyze_visibility()
 
     def _max_outage_hours(self, vis_series, step_hours):
         outage = ~vis_series
@@ -312,9 +318,9 @@ class LunaTrek(LunaPosition):
             ),
             "mean_sun_clearance_deg": mean_clearance,
             "max_sun_clearance_deg": max_clearance,
-            "slope_deg": round(self.slope_deg, 2),
-            "aspect_deg": round(self.aspect_deg, 2),
-            "roughness_m": self.roughness_m,
+            "slope_deg": round(self.dems.slope_deg, 2),
+            "aspect_deg": round(self.dems.aspect_deg, 2),
+            "roughness_m": self.dems.roughness_m,
             "elevation_m": round(float(self.dems.obs_height), 2),
             "is_psr": self.psrs.is_psr,
         }
