@@ -63,9 +63,11 @@ def terrain(i):
 
     for dem in points[i].dems.dems:
         arr = np.asarray(dem.data, dtype=np.float32)
-        res_mpp = dem.res_mpp
 
+        dem_meta.append({'res_mpp':float(dem.res_mpp), 'size':int(dem.size), 'radius_px':int(dem.radius_px)})
         chunks.append(arr.tobytes())
 
     response = Response(b"".join(chunks), mimetype="application/octet-stream")
     response.headers["X-Meta"] = json.dumps(dem_meta)
+
+    return response

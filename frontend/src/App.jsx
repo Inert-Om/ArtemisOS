@@ -29,7 +29,7 @@ export async function fetchPlotData(pointIndex) {
   const datetime_utc = new Float64Array(buffer, 0, nAngles)
   offset += nAngles * 8
 
-  const angles = new Float32Array(buffer, offset, nAngles*6)
+  const angles = new Float32Array(buffer, offset, nAngles * 6)
   offset += nAngles * 6 * 4
 
   const az_deg = new Float32Array(buffer, offset, nHorizon)
@@ -50,6 +50,28 @@ export async function fetchPlotData(pointIndex) {
   }
 }
 
+async function fetchTerrainData(pointIndex) {
+  const response = await fetch(`/api/${pointIndex}/terrain`)
+  if (!response.ok) {
+    throw new Error(`HTTP error: ${response.status}`)
+  }
+
+  const demMeta = JSON.parse(response.headers.get("X-Meta"))
+  const buffer = await response.arrayBuffer()
+  let offset = 0;
+
+  return demMeta.map(({ res_mpp, size, radius_px }) => {
+    const flat = new Float32Array(buffer, offset, size * size);
+    offset += size * size * 4;
+
+    const grid2D = Array.from({ length: size }, (_, r) =>
+      flat.subarray(r * size, (r + 1) * size)
+    );
+
+    return { res_mpp, size, radius_px, flat, grid2D };
+  });
+}
+
 function App() {
   const [count, setCount] = useState(0)
   const [status, setstatus] = useState('Not Calculated')
@@ -62,10 +84,11 @@ function App() {
   const [pointinfo, setpointinfo] = useState({})
   const [landingWindows, setlandingWindows] = useState([])
   const [plotangles, setplotangles] = useState({})
+  const [terrains, setterrains] = useState([])
 
   const handleChange = (e) => {
-    const {name, value} = e.target;
-    setformData((prev) => ({...prev, [name]:value}))
+    const { name, value } = e.target;
+    setformData((prev) => ({ ...prev, [name]: value }))
   }
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -73,12 +96,15 @@ function App() {
 
     const pointData = await postJSON('/api/1/setpoint', formData)
     setpointinfo(pointData)
-    
+
     const windowsData = await getJSON('/api/1/landingwindows')
     setlandingWindows(windowsData)
 
     const angleData = await fetchPlotData(1)
     setplotangles(angleData)
+
+    const terraindata = await fetchTerrainData(1)
+    setterrains(terraindata)
 
     setstatus("Calculated")
   }
@@ -101,19 +127,19 @@ function App() {
           <form onSubmit={handleSubmit}>
             <label>
               Start Date:
-              <input type="date" name='starttime' value={formData.starttime} onChange={handleChange} required/>
+              <input type="date" name='starttime' value={formData.starttime} onChange={handleChange} required />
             </label>
             <label>
               End Date:
-              <input type="date" name='endtime' value={formData.endtime} onChange={handleChange} required/>
+              <input type="date" name='endtime' value={formData.endtime} onChange={handleChange} required />
             </label>
             <label>
               Latitude -87 to -90:
-              <input type="number" name="lat" step='any' min='-90' max='-87' value={formData.lat} onChange={handleChange} required/>
+              <input type="number" name="lat" step='any' min='-90' max='-87' value={formData.lat} onChange={handleChange} required />
             </label>
             <label>
               Longitude -180 to 180:
-              <input type="number" name="long" step='any' min='-180' max='180' value={formData.long} onChange={handleChange} required/>
+              <input type="number" name="long" step='any' min='-180' max='180' value={formData.long} onChange={handleChange} required />
             </label>
             <button type='submit'>Calculate</button>
           </form>
@@ -129,6 +155,24 @@ function App() {
         <div>
           <h3>Plotting information like angles and horizon profile</h3>
           <pre>{JSON.stringify(plotangles, null, 2)}</pre>
+        </div>
+        <div>
+          <h3>Terrain Data</h3>
+          {terrains.length > 0 && (
+            <pre>
+              {JSON.stringify(
+                terrains.map(({ res_mpp, size, radius_px, flat }) => ({
+                  res_mpp,
+                  size,
+                  radius_px,
+                  totalPixels: flat.length,
+                  sample: Array.from(flat.slice(0, 5)),
+                })),
+                null,
+                2
+              )}
+            </pre>
+          )}
         </div>
       </section>
 
