@@ -4,6 +4,7 @@ import numpy as np
 from flask import (
     Blueprint, request, Response
 )
+import json
 from LunaTrek import *
 
 bp = Blueprint('api', __name__, url_prefix='/api')
@@ -57,4 +58,14 @@ def plotdata(i):
 
 @bp.route('/<int:i>/terrain')
 def terrain(i):
-    pass
+    dem_meta = []
+    chunks = []
+
+    for dem in points[i].dems.dems:
+        arr = np.asarray(dem.data, dtype=np.float32)
+        res_mpp = dem.res_mpp
+
+        chunks.append(arr.tobytes())
+
+    response = Response(b"".join(chunks), mimetype="application/octet-stream")
+    response.headers["X-Meta"] = json.dumps(dem_meta)

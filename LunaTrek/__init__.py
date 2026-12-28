@@ -103,8 +103,12 @@ class DEMs:
             d_start = float(np.min(self.covered_until))
             if d_start >= range_end: continue
 
-            dem = DEM(lp, dem_path, range_end, self.h, d_start)
-            self.dems.append(dem)
+            try:
+                dem = DEM(lp, dem_path, range_end, self.h, d_start)
+                self.dems.append(dem)
+            except Exception as e:
+                print(f"[Warning] Skipping corrupted/unreadable DEM {dem_path}: {e}")
+                continue
 
             # Lock observer height at finest DEM that covers the observer
             if np.isnan(self.obs_height) and not np.isnan(dem.obs_height):
@@ -169,7 +173,11 @@ class PSRs:
         self.is_psr = np.nan
 
         for psr_path in present_psrs:
-            psr = PSR(self.lp, psr_path)
+            try:
+                psr = PSR(self.lp, psr_path)
+            except Exception as e:
+                print(f"[Warning] Skipping corrupted/unreadable PSR {psr_path}: {e}")
+                continue    
             if np.isnan(self.is_psr) and not np.isnan(psr.is_psr):
                 self.is_psr = psr.is_psr 
                 break # stop is finer PSR dataset
