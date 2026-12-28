@@ -60,7 +60,7 @@ async function fetchTerrainData(pointIndex) {
   const buffer = await response.arrayBuffer()
   let offset = 0;
 
-  return demMeta.map(({ res_mpp, size, radius_px }) => {
+  return demMeta.map(({ res_mpp, size, radius_px, range_m }) => {
     const flat = new Float32Array(buffer, offset, size * size);
     offset += size * size * 4;
 
@@ -68,7 +68,7 @@ async function fetchTerrainData(pointIndex) {
       flat.subarray(r * size, (r + 1) * size)
     );
 
-    return { res_mpp, size, radius_px, flat, grid2D };
+    return { res_mpp, size, radius_px, range_m, flat, grid2D };
   });
 }
 
@@ -143,6 +143,7 @@ function App() {
             </label>
             <button type='submit'>Calculate</button>
           </form>
+          <button onClick={() => getJSON('/api/1/deletepoint').then((res_text) => setstatus(res_text.status))}>Delete Point</button>
         </div>
         <div>
           <h3>Information about point</h3>
@@ -154,17 +155,32 @@ function App() {
         </div>
         <div>
           <h3>Plotting information like angles and horizon profile</h3>
-          <pre>{JSON.stringify(plotangles, null, 2)}</pre>
+          {plotangles.datetime_utc && (
+            <pre>
+              {JSON.stringify(
+                {
+                  totalTimeRows: plotangles.datetime_utc.length,
+                  firstTime: new Date(plotangles.datetime_utc[0]).toISOString(),
+                  SUN_Elev_sample: Array.from(plotangles.SUN_Elev.slice(0, 5)),
+                  horizonPoints: plotangles.az_deg.length,
+                  critical_deg_sample: Array.from(plotangles.critical_deg.slice(0, 5)),
+                },
+                null,
+                2
+              )}
+            </pre>
+          )}
         </div>
         <div>
           <h3>Terrain Data</h3>
           {terrains.length > 0 && (
             <pre>
               {JSON.stringify(
-                terrains.map(({ res_mpp, size, radius_px, flat }) => ({
+                terrains.map(({ res_mpp, size, radius_px, range_m, flat }) => ({
                   res_mpp,
                   size,
                   radius_px,
+                  range_m,
                   totalPixels: flat.length,
                   sample: Array.from(flat.slice(0, 5)),
                 })),

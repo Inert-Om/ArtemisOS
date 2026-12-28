@@ -32,6 +32,14 @@ def setpoint(i):
     return points[i].site_summary
 
 
+@bp.route('/<int:i>/deletepoint')
+def deletepoint(i):
+    if i in points:
+        del points[i]
+        return {'status':'Success'}
+    return {'status': 'Point does not exist'}
+
+
 @bp.route('/<int:i>/landingwindows')
 def landingwindows(i):
     return points[i].optimal_windows
@@ -64,7 +72,7 @@ def terrain(i):
     for dem in points[i].dems.dems:
         arr = np.asarray(dem.data, dtype=np.float32)
 
-        dem_meta.append({'res_mpp':float(dem.res_mpp), 'size':int(dem.size), 'radius_px':int(dem.radius_px)})
+        dem_meta.append({'res_mpp':float(dem.res_mpp), 'size':int(dem.size), 'radius_px':int(dem.radius_px), 'range_m':int(dem.range_end)})
         chunks.append(arr.tobytes())
 
     response = Response(b"".join(chunks), mimetype="application/octet-stream")

@@ -275,8 +275,8 @@ class LunaTrek(LunaPosition):
 
         windows = []
         for _, grp in self.df[sun_vis].groupby(block_id):
-            sun_hours = len(grp) * step_hours
-            earth_hours = float(grp['EARTH_Visible'].sum() * step_hours)
+            sun_hours = (len(grp)-1) * step_hours
+            earth_hours = float((grp['EARTH_Visible'].sum()-1) * step_hours)
 
             sun_az_rad = np.deg2rad(grp['SUN_Az'].to_numpy())
             avg_sun_az = float(np.rad2deg(np.arctan2(np.mean(np.sin(sun_az_rad)), np.mean(np.cos(sun_az_rad)))) % 360)
