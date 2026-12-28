@@ -4,16 +4,51 @@ import reactLogo from './assets/react.svg'
 import viteLogo from './assets/vite.svg'
 import './App.css'
 
-const postJSON = (url, payload) => fetch(
-  url, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(payload)
+const postJSON = (url, payload) =>
+  fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+    .then((res) => res.text())
+    .then((text) => JSON.parse(text.replace(/\bNaN\b/g, 'null')));
+
+const getJSON = url => fetch(url).then(res => res.text()).then((text) => JSON.parse(text.replace(/\bNaN\b/g, 'null')))
+
+export async function fetchPlotData(pointIndex) {
+  const response = await fetch(`/api/${pointIndex}/plotdata`)
+  if (!response.ok) {
+    throw new Error(`HTTP error: ${response.status}`)
   }
-).then(res => res.json())
 
-const getJSON = url => fetch(url).then(res => res.json())
+  const [nAngles, nHorizon] = response.headers.get("X-Row-Count").split(",").map(Number)
 
+  const buffer = await response.arrayBuffer()
+  let offset = 0
+
+  const datetime_utc = new Float64Array(buffer, 0, nAngles)
+  offset += nAngles * 8
+
+  const angles = new Float32Array(buffer, offset, nAngles*6)
+  offset += nAngles * 6 * 4
+
+  const az_deg = new Float32Array(buffer, offset, nHorizon)
+  offset += nHorizon * 4
+
+  const critical_deg = new Float32Array(buffer, offset, nHorizon)
+
+  return {
+    datetime_utc,
+    SUN_Az: angles.subarray(0, nAngles),
+    SUN_Elev: angles.subarray(nAngles, 2 * nAngles),
+    SUN_Crit: angles.subarray(2 * nAngles, 3 * nAngles),
+    EARTH_Az: angles.subarray(3 * nAngles, 4 * nAngles),
+    EARTH_Elev: angles.subarray(4 * nAngles, 5 * nAngles),
+    EARTH_Crit: angles.subarray(5 * nAngles, 6 * nAngles),
+    az_deg,
+    critical_deg,
+  }
+}
 
 function App() {
   const [count, setCount] = useState(0)
@@ -21,16 +56,31 @@ function App() {
   const [formData, setformData] = useState({
     starttime: '',
     endtime: '',
-    lat: -89.9,
+    lat: -90.0,
     long: 0.0
   })
+  const [pointinfo, setpointinfo] = useState({})
+  const [landingWindows, setlandingWindows] = useState([])
+  const [plotangles, setplotangles] = useState({})
+
   const handleChange = (e) => {
     const {name, value} = e.target;
     setformData((prev) => ({...prev, [name]:value}))
   }
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    postJSON('/api/data', formData).then(() => setstatus("Calculated"))
+    setstatus("Calculating...")
+
+    const pointData = await postJSON('/api/1/setpoint', formData)
+    setpointinfo(pointData)
+    
+    const windowsData = await getJSON('/api/1/landingwindows')
+    setlandingWindows(windowsData)
+
+    const angleData = await fetchPlotData(1)
+    setplotangles(angleData)
+
+    setstatus("Calculated")
   }
 
   return (
@@ -68,13 +118,18 @@ function App() {
             <button type='submit'>Calculate</button>
           </form>
         </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
+        <div>
+          <h3>Information about point</h3>
+          <pre>{JSON.stringify(pointinfo, null, 2)}</pre>
+        </div>
+        <div>
+          <h3>Information about landing windows on that point in given time</h3>
+          <pre>{JSON.stringify(landingWindows, null, 2)}</pre>
+        </div>
+        <div>
+          <h3>Plotting information like angles and horizon profile</h3>
+          <pre>{JSON.stringify(plotangles, null, 2)}</pre>
+        </div>
       </section>
 
       <div className="ticks"></div>

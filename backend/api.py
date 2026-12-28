@@ -2,44 +2,59 @@ import functools
 import pandas as pd
 import numpy as np
 from flask import (
-    Blueprint, flash, redirect, render_template, request, session, url_for, jsonify
+    Blueprint, request, Response
 )
 from LunaTrek import *
 
 bp = Blueprint('api', __name__, url_prefix='/api')
 
 
-pointdata = {}
-def getdata(starttime, endtime, lat, long, freq='2h'):
-    df = makeDF(starttime, endtime, freq)
-    _, _, elev, slope = getMoonState(lat, long)
-    df = calcRVect(lat, long, df)
+points = dict()
 
-    Spts = df[['SX', 'SY', 'SZ']].to_numpy()
-    Epts = df[['EX', 'EY', 'EZ']].to_numpy()
 
-    df['SCritTheta'], df['SAzimuthal'] = getCritAzimuthalAngle(lat, long, Spts, elevation_grid, dem_transform)
-    df['ECritTheta'], df['EAzimuthal'] = getCritAzimuthalAngle(lat, long, Epts, elevation_grid, dem_transform)
-
-    X_east, Y_north, eleveff = get360profile(lat, long)
-
-    windows, shadow = findOptimalDatesNShadowPercent(df)
-
-    dfselectedcols = ['datetime_utc', 'STheta', 'SCritTheta', 'SAzimuthal', 'ETheta', 'ECritTheta', 'EAzimuthal']
-    dfdata = df[dfselectedcols].fillna(0).to_dict(orient='list')
-    windowsselectedcols = windows.fillna(0).to_dict(orient='list')
-    pointdata = jsonify(starttime=starttime, endtime=endtime, lat=lat, long=long, elev=float(elev), slope=float(slope), sunratio = float(shadow), X_east = X_east.tolist(), Y_north = Y_north.tolist(), eleveff = eleveff.tolist(), **dfdata, **windowsselectedcols)
-    return pointdata
-
-@bp.route('/data', methods=['POST', 'GET'])
-def data():
-    global pointdata
-    datajson = request.get_json(silent=True)
-    if datajson:
+@bp.route('/<int:i>/setpoint', methods=('POST', 'GET'))
+def setpoint(i):
+    global points
+    if request.method == "POST":
+        datajson = request.get_json(silent=True)
         starttime = datajson.get('starttime')
         endtime = datajson.get('endtime')
         lat = float(datajson.get('lat'))
         long = float(datajson.get('long'))
-        pointdata = getdata(starttime, endtime, lat, long)
 
-    return pointdata
+        # if the latitude and longitude are same, no need to reload dems again
+        if i in points and points[i].lat_deg==lat and points[i].long_deg==long:
+            points[i].update_time(starttime, endtime)
+        else:
+            points[i] = LunaTrek(lat, long, starttime, endtime)
+        
+    return points[i].site_summary
+
+
+@bp.route('/<int:i>/landingwindows')
+def landingwindows(i):
+    return points[i].optimal_windows
+
+
+@bp.route('/<int:i>/plotdata')
+def plotdata(i):
+    df = points[i].df
+    n_angles = len(df)
+
+    time_ms = (df['datetime_utc'].astype("int64") // 10**3).to_numpy(dtype=np.float64)
+    angle_cols = ["SUN_Az", "SUN_Elev", "SUN_Crit", "EARTH_Az", "EARTH_Elev", "EARTH_Crit"]
+    angles = np.asfortranarray(df[angle_cols].to_numpy(dtype=np.float32))
+
+    az_deg = np.rad2deg(points[i].dems.az_rad).astype(np.float32)
+    critical_deg = np.rad2deg(points[i].dems.critical_rad).astype(np.float32)
+    n_horizon = len(az_deg)
+
+    payload = time_ms.tobytes() + angles.tobytes(order="F") + az_deg.tobytes() + critical_deg.tobytes()
+    response = Response(payload, mimetype="application/octet-stream")
+    response.headers["X-Row-Count"] = f"{n_angles},{n_horizon}"
+    return response
+
+
+@bp.route('/<int:i>/terrain')
+def terrain(i):
+    pass

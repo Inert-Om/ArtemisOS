@@ -310,6 +310,8 @@ class LunaTrek(LunaPosition):
             max_clearance = 0.0
 
         summary = {
+            "lat_deg": self.lat_deg,
+            "long_deg": self.long_deg,
             "total_sun_pct": round(float(sun_vis.mean() * 100.0), 2),
             "max_eclipse_hours": self._max_outage_hours(sun_vis, step_hours),
             "total_earth_pct": round(float(earth_vis.mean() * 100.0), 2),
