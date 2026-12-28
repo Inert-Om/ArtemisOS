@@ -72,7 +72,7 @@ def terrain(i):
     for dem in points[i].dems.dems:
         arr = np.asarray(dem.data, dtype=np.float32)
 
-        dem_meta.append({'res_mpp':float(dem.res_mpp), 'size':int(dem.size), 'radius_px':int(dem.radius_px), 'range_m':int(dem.range_end)})
+        dem_meta.append({'res_mpp':float(dem.res_mpp), 'size':int(dem.size), 'radius_px':int(dem.radius_px), 'range_m':int(dem.range_end_m)})
         chunks.append(arr.tobytes())
 
     response = Response(b"".join(chunks), mimetype="application/octet-stream")

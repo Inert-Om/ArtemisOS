@@ -135,7 +135,7 @@ function App() {
             </label>
             <label>
               Latitude -87 to -90:
-              <input type="number" name="lat" step='any' min='-90' max='-87' value={formData.lat} onChange={handleChange} required />
+              <input type="number" name="lat" step='any' min='-90' max='-65' value={formData.lat} onChange={handleChange} required />
             </label>
             <label>
               Longitude -180 to 180:
