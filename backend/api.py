@@ -22,12 +22,14 @@ def setpoint(i):
         endtime = datajson.get('endtime')
         lat = float(datajson.get('lat'))
         long = float(datajson.get('long'))
+        freq_h = str(datajson.get('freq_h')) if datajson.get('freq_h') is not None else None
+        period = int(datajson.get('period')) if datajson.get('period') is not None else None
 
         # if the latitude and longitude are same, no need to reload dems again
         if i in points and points[i].lat_deg==lat and points[i].long_deg==long:
-            points[i].update_time(starttime, endtime)
+            points[i].update_time(starttime, endtime, freq_h, period)
         else:
-            points[i] = LunaTrek(lat, long, starttime, endtime)
+            points[i] = LunaTrek(lat, long, starttime, endtime, freq_h, period)
         
     return points[i].site_summary
 

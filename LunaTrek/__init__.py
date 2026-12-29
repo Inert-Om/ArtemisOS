@@ -214,7 +214,7 @@ class CelestialBody():
 class LunaPosition():
     R_km = 1737.4
     R_m = R_km * 1000
-    def __init__(self, lat, long, starttime, endtime, freq_h='2h'):
+    def __init__(self, lat, long, starttime, endtime, freq_h=None, period=None):
         # store latitude and longitude in radians and degrees
         self.lat_deg = lat
         self.long_deg = long
@@ -234,15 +234,18 @@ class LunaPosition():
         obs_r_km = self.R_km + (self.dems.obs_height / 1000.0 if not np.isnan(self.dems.obs_height) else 0.0)
         self.obsvec = obs_r_km * self.up
 
-        self.update_time(starttime, endtime, freq_h)
+        self.update_time(starttime, endtime, freq_h, period)
 
     # Function to reduce compute time, when only time duration is changed with no change in location i.e., latitude and longitude
-    def update_time(self, starttime, endtime, freq_h="2h"):
+    def update_time(self, starttime, endtime, freq_h=None, period=None):
         # define the timestamps in utc and et
         self.starttime = pd.Timestamp(starttime)
         self.endtime = pd.Timestamp(endtime)
-        self.freq_h = freq_h
-        dates = pd.date_range(start=self.starttime, end=self.endtime, freq=self.freq_h)
+
+        # if both period and freq aren't passed or are none then it takes it at 2hr frequency
+        self.period = period
+        self.freq_h="2h" if freq_h is None and period is None else freq_h
+        dates = pd.date_range(start=self.starttime, end=self.endtime, freq=self.freq_h, periods=self.period)
         self.df = pd.DataFrame({
             "datetime_utc": dates,
             "iso_utc_str": dates.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -255,14 +258,14 @@ class LunaPosition():
 
 
 class LunaTrek(LunaPosition):
-    def __init__(self, lat, long, starttime, endtime, freq_h='2h'):
-        super().__init__(lat, long, starttime, endtime, freq_h)
+    def __init__(self, lat, long, starttime, endtime, freq_h=None, period=None):
+        super().__init__(lat, long, starttime, endtime, freq_h, period)
 
         self.optimal_windows, self.site_summary = self._analyze_visibility()
 
     # Function to reduce compute time, when only time duration is changed with no change in location i.e., latitude and longitude
-    def update_time(self, starttime, endtime, freq_h="2h"):
-        super().update_time(starttime, endtime, freq_h)
+    def update_time(self, starttime, endtime, freq_h=None, period=None):
+        super().update_time(starttime, endtime, freq_h, period)
         self.optimal_windows, self.site_summary = self._analyze_visibility()
 
     # Calculate max hours of a celestial object not being in observer's POV
