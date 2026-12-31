@@ -13,6 +13,17 @@ def resource_path(rel_path: str) -> str:
 path = resource_path("LunaTrek") + os.sep
 
 
+# To verify if a geotiff is valid
+def is_valid_geotiff(tif_path):
+    try:
+        with rasterio.Env(GDAL_NUM_THREADS="ALL_CPUS"):
+            with rasterio.open(tif_path) as src:
+                _ = src.read(1)
+        return True
+    except Exception:
+        return False
+
+
 # DEMs and PSR dataset in tiff formats, load whichever are available
 dems = [['ldem_87s_5mpp.tif', 10000], ['LDEM_83S_10MPP_ADJ.tiff', 20000], ['LDEM_80S_20MPP_ADJ.tiff', 50000], ['LDEM_75S_30MPP_ADJ.tiff', 100000], ['LDEM_60S_60MPP_ADJ.tiff', 200000]]
 psrs = ['LPSR_80S_20MPP_ADJ.tiff', 'LPSR_75S_120M_201608.tiff', 'LPSR_65S_240M_201608.tiff']
